@@ -227,9 +227,6 @@ sections:
       The daemon loads the package downloader at start, and the storage module
       with it.
 
-      `init` saves the node configuration in the storage module's own folder.
-      The node uses it when it starts.
-
       `logosctl` is both the Logos daemon and its client. `lgpm` installs
       `.lgx` packages into a modules directory.
     steps:
