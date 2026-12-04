@@ -25,8 +25,8 @@ public:
     using DownloadManifest = std::function<std::string(const std::string& cid)>;
     using OnStorageDownloadManifestDone = std::function<Unsubscribe(std::function<void(const std::string& payload)>)>;
 
-    // Returns "" and sets nameKey, or returns why the key cannot be checked.
-    // nameKey is true for a name key, false for a dataset CID.
+    // Returns "" and sets isNameKey, or returns why the key cannot be checked.
+    // isNameKey is true for a name key, false for a dataset CID.
     using IsNameKey = std::function<std::string(const std::string& key, bool& isNameKey)>;
     using NameResolve = std::function<std::string(const std::string& nameKey)>;
     using OnStorageNameResolveDone = std::function<Unsubscribe(std::function<void(const std::string& payload)>)>;
