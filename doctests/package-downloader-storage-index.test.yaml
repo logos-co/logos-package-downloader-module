@@ -274,9 +274,6 @@ sections:
 
           But we still provide a network name: the downloader uses storage only when
           it matches the network in `logos:<network>:<name key>`.
-
-          `init` doesn't start the node. When the downloader starts the node
-          later, it uses this configuration.
         run: |
           set -eu
 
