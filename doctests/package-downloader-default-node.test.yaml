@@ -145,11 +145,11 @@ sections:
           - '"state":"idle"'
           - '"result":false'
 
-      - title: "Nothing was written to the storage home"
+      - title: "No data directory yet"
         text: |
           The node never started, so it created no data directory.
-        run: 'test ! -e home/.logos_storage/data && echo "no data directory"'
-        code_block: 'ls home/.logos_storage'
+        run: 'test -z "$(ls -d session/data/storage_module/*/data 2>/dev/null)" && echo "no data directory"'
+        code_block: 'ls -d session/data/storage_module/*/data'
         expect_contains:
           - "no data directory"
 
@@ -190,17 +190,17 @@ sections:
       - title: "It runs on the default data directory"
         text: |
           The configuration sets no data directory, so `loadConfigOrDefault` fills in the
-          default one, under the shared storage home.
+          default one: `data` in the folder the daemon gives the storage module.
         run: './logosctl/bin/logosctl --config-dir ./session call storage_module dataDir'
         code_block: 'logosctl call storage_module dataDir'
         expect_contains:
-          - ".logos_storage/data"
+          - "session/data/storage_module/"
 
       - title: "The repository exists on disk"
-        run: 'ls -d home/.logos_storage/data'
-        code_block: 'ls -d home/.logos_storage/data'
+        run: 'ls -d session/data/storage_module/*/data'
+        code_block: 'ls -d session/data/storage_module/*/data'
         expect_contains:
-          - ".logos_storage/data"
+          - "/data"
 
   - title: "The node outlives the downloader"
     step: true
