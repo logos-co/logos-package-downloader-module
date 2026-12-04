@@ -145,11 +145,11 @@ sections:
           - '"state":"idle"'
           - '"result":false'
 
-      - title: "Nothing was written to the storage home"
+      - title: "No data directory yet"
         text: |
           The node never started, so it created no data directory.
-        run: 'test ! -e home/.logos_storage/data && echo "no data directory"'
-        code_block: 'ls home/.logos_storage'
+        run: 'test -z "$(ls -d session/data/storage_module/*/data 2>/dev/null)" && echo "no data directory"'
+        code_block: 'ls -d session/data/storage_module/*/data'
         expect_contains:
           - "no data directory"
 
