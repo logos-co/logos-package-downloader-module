@@ -72,9 +72,6 @@ sections:
           With no configuration, the node would join the public `logos.test`
           network, and its start would wait on that network's bootstrap nodes
           for a minute or more.
-
-          This configuration gives the node no bootstrap nodes and a loopback
-          address.
         run: |
           set -eu
           cat > config.json <<'EOF'
