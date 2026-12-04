@@ -73,10 +73,8 @@ sections:
           network, and its start would wait on that network's bootstrap nodes
           for a minute or more.
 
-          `init` saves this configuration in the storage module's own folder.
-          It gives the node no bootstrap nodes and a loopback address, and sets
-          nothing else. `init` doesn't start the node. When the downloader starts
-          the node later, it uses this configuration.
+          This configuration gives the node no bootstrap nodes and a loopback
+          address.
         run: |
           set -eu
           cat > config.json <<'EOF'
