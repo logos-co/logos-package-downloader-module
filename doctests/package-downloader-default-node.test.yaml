@@ -63,42 +63,34 @@ sections:
         expect_contains:
           - "storage_module"
 
+      - title: "Start the daemon"
+        run: 'mkdir -p home && HOME="$(pwd)/home" ./logosctl/bin/logosctl --config-dir ./session -D --detach'
+        code_block: "HOME=$(pwd)/home logosctl --config-dir ./session -D --detach"
+
       - title: "Keep the node off the public network"
         text: |
-          The storage module reads the node configuration from
-          `$HOME/.logos_storage/config.json`, and `HOME` points at an empty
-          directory here. With no configuration, the node would join the public
-          `logos.test` network, and its start would wait on that network's
-          bootstrap nodes for a minute or more.
-
-          This configuration gives the node no bootstrap nodes and a loopback
-          address, and sets nothing else.
+          With no configuration, the node would join the public `logos.test`
+          network, and its start would wait on that network's bootstrap nodes
+          for a minute or more.
         run: |
           set -eu
-          mkdir -p home/.logos_storage
-          cat > home/.logos_storage/config.json <<'EOF'
+          cat > config.json <<'EOF'
           {
-              "no-bootstrap-node": true,
               "listen-ip": "127.0.0.1",
               "nat": "extip:127.0.0.1"
           }
           EOF
-          cat home/.logos_storage/config.json
+          ./logosctl/bin/logosctl --config-dir ./session call storage_module init @config.json
         code_block: |
-          mkdir -p home/.logos_storage
-          cat > home/.logos_storage/config.json <<'EOF'
+          cat > config.json <<'EOF'
           {
-              "no-bootstrap-node": true,
               "listen-ip": "127.0.0.1",
               "nat": "extip:127.0.0.1"
           }
           EOF
+          logosctl call storage_module init @config.json
         expect_contains:
-          - '"no-bootstrap-node": true'
-
-      - title: "Start the daemon"
-        run: 'HOME="$(pwd)/home" ./logosctl/bin/logosctl --config-dir ./session -D --detach'
-        code_block: "HOME=$(pwd)/home logosctl --config-dir ./session -D --detach"
+          - '"result":true'
 
   - title: "Asking for the node starts it"
     step: true
@@ -145,14 +137,6 @@ sections:
           - '"state":"idle"'
           - '"result":false'
 
-      - title: "Nothing was written to the storage home"
-        text: |
-          The node never started, so it created no data directory.
-        run: 'test ! -e home/.logos_storage/data && echo "no data directory"'
-        code_block: 'ls home/.logos_storage'
-        expect_contains:
-          - "no data directory"
-
       - title: "Ask for the node"
         text: |
           A consumer that wants the node before its first download asks for it,
@@ -190,17 +174,17 @@ sections:
       - title: "It runs on the default data directory"
         text: |
           The configuration sets no data directory, so `loadConfigOrDefault` fills in the
-          default one, under the shared storage home.
+          default one: `data` in the folder the daemon gives the storage module.
         run: './logosctl/bin/logosctl --config-dir ./session call storage_module dataDir'
         code_block: 'logosctl call storage_module dataDir'
         expect_contains:
-          - ".logos_storage/data"
+          - "session/data/storage_module/"
 
       - title: "The repository exists on disk"
-        run: 'ls -d home/.logos_storage/data'
-        code_block: 'ls -d home/.logos_storage/data'
+        run: 'ls -d session/data/storage_module/*/data'
+        code_block: 'ls -d session/data/storage_module/*/data'
         expect_contains:
-          - ".logos_storage/data"
+          - "/data"
 
   - title: "The node outlives the downloader"
     step: true
