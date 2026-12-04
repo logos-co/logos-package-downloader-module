@@ -79,7 +79,6 @@ sections:
           set -eu
           cat > config.json <<'EOF'
           {
-              "no-bootstrap-node": true,
               "listen-ip": "127.0.0.1",
               "nat": "extip:127.0.0.1"
           }
@@ -88,7 +87,6 @@ sections:
         code_block: |
           cat > config.json <<'EOF'
           {
-              "no-bootstrap-node": true,
               "listen-ip": "127.0.0.1",
               "nat": "extip:127.0.0.1"
           }
