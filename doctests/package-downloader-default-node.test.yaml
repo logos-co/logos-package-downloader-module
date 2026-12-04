@@ -63,42 +63,41 @@ sections:
         expect_contains:
           - "storage_module"
 
+      - title: "Start the daemon"
+        run: 'mkdir -p home && HOME="$(pwd)/home" ./logosctl/bin/logosctl --config-dir ./session -D --detach'
+        code_block: "HOME=$(pwd)/home logosctl --config-dir ./session -D --detach"
+
       - title: "Keep the node off the public network"
         text: |
-          The storage module reads the node configuration from
-          `$HOME/.logos_storage/config.json`, and `HOME` points at an empty
-          directory here. With no configuration, the node would join the public
-          `logos.test` network, and its start would wait on that network's
-          bootstrap nodes for a minute or more.
+          With no configuration, the node would join the public `logos.test`
+          network, and its start would wait on that network's bootstrap nodes
+          for a minute or more.
 
-          This configuration gives the node no bootstrap nodes and a loopback
-          address, and sets nothing else.
+          `init` saves this configuration in the storage module's own folder.
+          It gives the node no bootstrap nodes and a loopback address, and sets
+          nothing else. `init` doesn't start the node. When the downloader starts
+          the node later, it uses this configuration.
         run: |
           set -eu
-          mkdir -p home/.logos_storage
-          cat > home/.logos_storage/config.json <<'EOF'
+          cat > config.json <<'EOF'
           {
               "no-bootstrap-node": true,
               "listen-ip": "127.0.0.1",
               "nat": "extip:127.0.0.1"
           }
           EOF
-          cat home/.logos_storage/config.json
+          ./logosctl/bin/logosctl --config-dir ./session call storage_module init @config.json
         code_block: |
-          mkdir -p home/.logos_storage
-          cat > home/.logos_storage/config.json <<'EOF'
+          cat > config.json <<'EOF'
           {
               "no-bootstrap-node": true,
               "listen-ip": "127.0.0.1",
               "nat": "extip:127.0.0.1"
           }
           EOF
+          logosctl call storage_module init @config.json
         expect_contains:
-          - '"no-bootstrap-node": true'
-
-      - title: "Start the daemon"
-        run: 'HOME="$(pwd)/home" ./logosctl/bin/logosctl --config-dir ./session -D --detach'
-        code_block: "HOME=$(pwd)/home logosctl --config-dir ./session -D --detach"
+          - '"result":true'
 
   - title: "Asking for the node starts it"
     step: true
