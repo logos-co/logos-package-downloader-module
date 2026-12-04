@@ -435,14 +435,14 @@ sections:
 
       - title: "Check that the index came from Logos Storage"
         text: |
-          `indexSource` is `logos`. `indexFallbackError` is empty, because
+          `indexSource` is `logos`. `indexStorageError` is empty, because
           Logos Storage didn't fail.
         run: |
           jq -e '.result[] | select(.name == "doctest-catalog")
-                 | .indexSource == "logos" and .indexFallbackError == ""' repositories.json
+                 | .indexSource == "logos" and .indexStorageError == ""' repositories.json
         code_block: |
           jq -e '.result[] | select(.name == "doctest-catalog")
-                 | .indexSource == "logos" and .indexFallbackError == ""' repositories.json
+                 | .indexSource == "logos" and .indexStorageError == ""' repositories.json
         expect_contains:
           - "true"
 
@@ -493,16 +493,16 @@ sections:
 
       - title: "Check that the index came from HTTPS"
         text: |
-          `indexSource` is `http`. `indexFallbackError` names the Logos Storage
-          address that failed, and the reason.
+          `indexSource` is `http`. `indexStorageError` gives the Logos Storage
+          URL that failed, with the reason.
         run: |
           jq -e '.result[] | select(.name == "doctest-catalog")
                  | .indexSource == "http"
-                   and (.indexFallbackError | startswith("logos:logos.dev:"))' repositories-fallback.json
+                   and (.indexStorageError | startswith("logos:logos.dev:"))' repositories-fallback.json
         code_block: |
           jq -e '.result[] | select(.name == "doctest-catalog")
                  | .indexSource == "http"
-                   and (.indexFallbackError | startswith("logos:logos.dev:"))' repositories-fallback.json
+                   and (.indexStorageError | startswith("logos:logos.dev:"))' repositories-fallback.json
         expect_contains:
           - "true"
 
