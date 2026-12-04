@@ -1,0 +1,518 @@
+name: "Fetching the catalog's index over Logos Storage."
+output: package-downloader-storage-index.md
+release: ""
+
+intro: |
+  A catalog can publish its index under a name on Logos Storage. The package
+  downloader resolves the name, fetches the index over Logos Storage, and falls
+  back to HTTPS when Logos Storage fails. `listRepositories` says which one
+  served the index. This tutorial proves both cases end to end, with no
+  dependency on the public network.
+
+what_you_build: "A release-like environment where the package downloader fetches a catalog's index over Logos Storage."
+
+what_you_learn:
+  - How a release publishes an index under a name on a storage node
+  - How `logos-repo.json` advertises the index over two protocols in `indexUrls`
+  - How `listRepositories` reports the source of the index
+  - How the downloader falls back to HTTPS when Logos Storage fails, and reports why
+
+prerequisites:
+  - |
+    **Nix** with flakes enabled. Install from [nixos.org](https://nixos.org/download.html), then enable flakes:
+
+    ```bash
+    mkdir -p ~/.config/nix
+    echo 'experimental-features = nix-command flakes' >> ~/.config/nix/nix.conf
+    ```
+
+    Verify: `nix flake --help >/dev/null 2>&1 && echo "Flakes enabled"`
+  - "**A Linux or macOS machine.**"
+  - "**`jq`** and **`openssl`** on your `PATH`. Verify: `jq --version && openssl version`"
+
+sections:
+  - title: "Simulate a release publication of the index"
+    step: true
+    text: |
+      Release files are published to Logos Storage nodes over their HTTP API.
+      The following steps reproduce that release process.
+    steps:
+      - title: "Build the Storage node"
+        text: |
+          The names API comes with v0.6.0. This release has no binaries, so the
+          node is built from its source.
+        run: "nix build 'github:logos-storage/logos-storage-nim/v0.6.0' -o storage-node"
+        code_block: "nix build 'github:logos-storage/logos-storage-nim/v0.6.0' -o storage-node"
+        check_file: "storage-node/bin/storage"
+
+      - title: "Start it"
+        run: |
+          set -eu
+
+          mkdir -p release-data
+
+          ./storage-node/bin/storage \
+            --data-dir="$(pwd)/release-data" \
+            --api-port=8080 \
+            --listen-port=8081 \
+            --nat=extip:127.0.0.1 \
+            --no-bootstrap-node \
+            --log-level=DEBUG \
+            --log-file="$(pwd)/release-data/storage.log" \
+            > storage.log 2>&1 &
+
+          # Keep the process ID so we can stop it later
+          echo $! > node.pid
+
+          # Make sure the node is up and running
+          ready=false
+          for _ in $(seq 60); do
+            # Redirect output to /dev/null to get only the success not the output
+            if curl -sf http://127.0.0.1:8080/api/storage/v1/debug/info | jq -e '.spr != ""' > /dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+
+          # If the node is not ready, print the log to debug
+          if ! $ready; then
+            cat storage.log
+            exit 1
+          fi
+
+          echo "Storage node up"
+        code_block: |
+          storage --data-dir=./release-data \
+            --api-port=8080 \
+            --listen-port=8081 \
+            --nat=extip:127.0.0.1 \
+            --no-bootstrap-node &
+        expect_contains:
+          - "Storage node up"
+
+      - title: "Read its SPR"
+        text: |
+          The Storage node's SPR (Storage Provider Record) will be used as bootstrap
+          node configuration for the package downloader.
+        run: |
+          set -eu
+          curl -sS -H 'Accept: text/plain' http://127.0.0.1:8080/api/storage/v1/spr > spr.txt
+          cat spr.txt
+        code_block: |
+          curl -sS -H 'Accept: text/plain' http://127.0.0.1:8080/api/storage/v1/spr > spr.txt
+        check_file: "spr.txt"
+
+  - title: "Serve a catalog over local HTTPS"
+    step: true
+    text: |
+      `addRepository` accepts `https://` URLs only, so we need to provide an
+      HTTPS environment.
+    steps:
+      - title: "Generate a certificate"
+        run: |
+          set -eu
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout localhost.key -out localhost.crt \
+            -subj "/CN=localhost" -addext "subjectAltName=IP:127.0.0.1"
+        code_block: |
+          openssl req -x509 -newkey rsa:2048 -nodes -keyout localhost.key -out localhost.crt \
+            -subj "/CN=localhost" -addext "subjectAltName=IP:127.0.0.1"
+        check_file: "localhost.crt"
+
+      - title: "Write the server configuration"
+        text: |
+          Serve the `www` directory over HTTPS with our certificate.
+        run: |
+          set -eu
+
+          cat > Caddyfile <<'EOF'
+          {
+              # Prevent errors:
+              # enabling automatic HTTP->HTTPS redirects
+              # listening on 127.0.0.1:80: bind: permission denied
+              auto_https off
+              admin off
+          }
+
+          :8443 {
+              bind 127.0.0.1
+              tls localhost.crt localhost.key
+              root * www
+              file_server
+          }
+          EOF
+
+          cat Caddyfile
+        check_file: "Caddyfile"
+
+      - title: "Build caddy"
+        run: "nix build nixpkgs#caddy -o caddy"
+        code_block: "nix build nixpkgs#caddy -o caddy"
+        check_file: "caddy/bin/caddy"
+
+      - title: "Start the HTTPS server"
+        run: |
+          set -eu
+
+          mkdir -p www
+          ./caddy/bin/caddy run --config Caddyfile --adapter caddyfile > caddy.log 2>&1 &
+
+          # Keep the process ID so we can stop it later
+          echo $! > caddy.pid
+
+          # Make sure the server is up and running
+          ready=false
+          for _ in $(seq 60); do
+            if curl -sk -o /dev/null https://127.0.0.1:8443/; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+
+          # If the server is not ready, print the log to debug
+          if ! $ready; then
+            cat caddy.log
+            exit 1
+          fi
+
+          echo "server up"
+        code_block: |
+          caddy run --config Caddyfile --adapter caddyfile &
+        expect_contains:
+          - "server up"
+
+  - title: "Write the index"
+    step: true
+    steps:
+      - title: "Write index.json"
+        text: |
+          `index.json` lists the packages of the catalog. This one lists none:
+          the tutorial checks where the index comes from, not what it holds.
+        run: |
+          set -eu
+
+          cat > www/index.json <<'EOF'
+          {
+            "schemaVersion": 2,
+            "repositoryName": "doctest-catalog",
+            "packages": []
+          }
+          EOF
+
+          cat www/index.json
+        check_file: "www/index.json"
+
+      - title: "Upload the index over HTTP api"
+        run: |
+          set -eu
+
+          curl --fail-with-body -sS -X POST \
+            -H 'Content-Type: application/octet-stream' \
+            -H 'Content-Disposition: attachment; filename="index.json"' \
+            --data-binary @www/index.json \
+            http://127.0.0.1:8080/api/storage/v1/data > index-cid.txt
+
+          cat index-cid.txt
+        code_block: |
+          curl --fail-with-body -sS -X POST \
+            -H 'Content-Type: application/octet-stream' \
+            -H 'Content-Disposition: attachment; filename="index.json"' \
+            --data-binary @www/index.json \
+            http://127.0.0.1:8080/api/storage/v1/data > index-cid.txt
+        check_file: "index-cid.txt"
+
+  - title: "Setup environment for Package Downloader"
+    step: true
+    text: |
+      The Package Downloader needs a logosctl daemon running to serve packages.
+      The daemon loads the package downloader at start, and the storage module
+      with it.
+
+      The storage module manages the node configuration in
+      `$HOME/.logos_storage/config.json`: it reads it before `init` and saves it
+      after.
+
+      `logosctl` is both the Logos daemon and its client. `lgpm` installs
+      `.lgx` packages into a modules directory.
+    steps:
+      - title: "Build logosctl"
+        text: |
+          logosctl is built with the package downloader under test.
+        run: "nix build 'github:logos-co/logos-logoscore-cli#ctl' --override-input logos-package-downloader-module 'github:logos-co/logos-package-downloader-module{release}' --out-link ./logosctl"
+        code_block: "nix build 'github:logos-co/logos-logoscore-cli#ctl' --out-link ./logosctl"
+        check_file: "logosctl/bin/logosctl"
+
+      - title: "Build lgpm"
+        run: "nix build 'github:logos-co/logos-package-manager#cli' -o lgpm"
+        code_block: "nix build 'github:logos-co/logos-package-manager#cli' -o lgpm"
+        check_file: "lgpm/bin/lgpm"
+
+      - title: "Build and install the storage module"
+        run: |
+          set -eu
+          STORAGE_REV=$(nix flake metadata --json 'github:logos-co/logos-package-downloader-module{release}' \
+            | jq -r '.locks.nodes[.locks.nodes.root.inputs.storage_module].locked.rev')
+          nix build "github:logos-co/logos-storage-module/$STORAGE_REV#lgx" -o storage-lgx
+          ./lgpm/bin/lgpm --modules-dir ./session/modules --allow-unsigned install --file storage-lgx/*.lgx
+          ./lgpm/bin/lgpm --modules-dir ./session/modules list
+        code_block: |
+          nix build 'github:logos-co/logos-storage-module#lgx' -o storage-lgx
+          lgpm --modules-dir ./session/modules --allow-unsigned install --file storage-lgx/*.lgx
+          lgpm --modules-dir ./session/modules list
+        expect_contains:
+          - "storage_module"
+
+      - title: "Write the node configuration"
+        text: |
+          The storage module reads this file when the node starts. Write it
+          before you start the daemon.
+
+          Here we provide our own bootstrap node, which overrides the ones the
+          network preset would supply.
+
+          But we still provide a network name: the downloader uses storage only when
+          it matches the network in `logos:<network>:<name key>`.
+        run: |
+          set -eu
+
+          mkdir -p "$(pwd)/storage-data" "$(pwd)/home/.logos_storage"
+
+          cat > home/.logos_storage/config.json <<EOF
+          {
+              "data-dir": "$(pwd)/storage-data",
+              "log-level": "DEBUG",
+              "log-file": "$(pwd)/storage-data/storage.log",
+              "network": "logos.dev",
+              "nat": "extip:127.0.0.1",
+              "listen-port": 8082,
+              "bootstrap-node": ["$(cat spr.txt)"]
+          }
+          EOF
+        code_block: |
+          mkdir -p home/.logos_storage
+
+          cat > home/.logos_storage/config.json <<EOF
+          {
+              "data-dir": "$(pwd)/storage-data",
+              "network": "logos.dev",
+              "nat": "extip:127.0.0.1",
+              "listen-port": 8082,
+              "bootstrap-node": ["$(cat spr.txt)"]
+          }
+          EOF
+        check_file: "home/.logos_storage/config.json"
+
+      - title: "Start the daemon"
+        text: |
+          The catalog is fetched with libcurl, which needs to be told to trust
+          our self-signed certificate.
+        run: 'HOME="$(pwd)/home" SSL_CERT_FILE="$(pwd)/localhost.crt" ./logosctl/bin/logosctl --config-dir ./session -D --detach'
+        code_block: "HOME=$(pwd)/home SSL_CERT_FILE=$(pwd)/localhost.crt logosctl --config-dir ./session -D --detach"
+
+      - title: "Start the downloader"
+        text: |
+          The downloader does nothing until a consumer starts it.
+        run: './logosctl/bin/logosctl --config-dir ./session call package_downloader start'
+        code_block: 'logosctl call package_downloader start'
+        expect_contains:
+          - '"success":true'
+
+      - title: "Start the storage node"
+        text: |
+          `startStorage` starts the node now, instead of at the first download.
+          The release node then has a peer to store the name record.
+        run: |
+          set -eu
+
+          ./logosctl/bin/logosctl --config-dir ./session call package_downloader startStorage
+
+          for _ in $(seq 60); do
+            state=$(./logosctl/bin/logosctl --config-dir ./session call package_downloader getStorageState)
+            case "$state" in *'"running"'*) break ;; esac
+            sleep 1
+          done
+
+          echo "$state"
+        code_block: |
+          logosctl call package_downloader startStorage
+          logosctl call package_downloader getStorageState
+        expect_contains:
+          - '"state":"running"'
+
+  - title: "Publish the index under a name"
+    step: true
+    steps:
+      - title: "Publish the name"
+        text: |
+          The release node publishes a name record for the label `index` and the
+          CID of the index. It returns the name key. The name key stays the same
+          when the release publishes a new index under the same label.
+        run: |
+          set -eu
+
+          curl --fail-with-body -sS -X POST \
+            "http://127.0.0.1:8080/api/storage/v1/names?label=index&cid=$(cat index-cid.txt)" \
+            > name-key.txt
+
+          cat name-key.txt
+        code_block: |
+          curl --fail-with-body -sS -X POST \
+            "http://127.0.0.1:8080/api/storage/v1/names?label=index&cid=$(cat index-cid.txt)" \
+            > name-key.txt
+        check_file: "name-key.txt"
+
+      - title: "Write logos-repo.json"
+        text: |
+          `indexUrls` gives the addresses of the index: the name on Logos Storage
+          first, then the HTTPS URL as a fallback.
+        run: |
+          set -eu
+
+          cat > www/logos-repo.json <<EOF
+          {
+            "schemaVersion": 1,
+            "name": "doctest-catalog",
+            "displayName": "Doctest Catalog",
+            "description": "Local catalog served over HTTPS for this tutorial.",
+            "indexUrl": "https://127.0.0.1:8443/index.json",
+            "indexUrls": [
+              "logos:logos.dev:$(cat name-key.txt)",
+              "https://127.0.0.1:8443/index.json"
+            ],
+            "trustedSigners": []
+          }
+          EOF
+
+          cat www/logos-repo.json
+        check_file: "www/logos-repo.json"
+
+  - title: "Fetch the index over Logos Storage"
+    step: true
+    steps:
+      - title: "Disable the built-in catalogue"
+        text: |
+          The default catalog is always present, so we disable it to use ours.
+        run: |
+          set -eu
+
+          ./logosctl/bin/logosctl --config-dir ./session call package_downloader listRepositories
+
+          # Get the URL of the default repository
+          url=$(./logosctl/bin/logosctl --config-dir ./session call package_downloader listRepositories \
+            | jq -er '.result[0].url')
+
+          ./logosctl/bin/logosctl --config-dir ./session call package_downloader setRepositoryEnabled "$url" false
+          ./logosctl/bin/logosctl --config-dir ./session call package_downloader listRepositories
+        code_block: |
+          logosctl call package_downloader listRepositories
+          logosctl call package_downloader setRepositoryEnabled "<default url>" false
+          logosctl call package_downloader listRepositories
+        post_text: |
+          The default catalog is still listed, now disabled.
+        expect_contains:
+          - '"enabled":false'
+
+      - title: "Add our catalogue"
+        run: './logosctl/bin/logosctl --config-dir ./session call package_downloader addRepository "https://127.0.0.1:8443/logos-repo.json"'
+        code_block: 'logosctl call package_downloader addRepository "https://127.0.0.1:8443/logos-repo.json"'
+
+      - title: "Refresh the catalogue"
+        text: |
+          The downloader resolves the name, then fetches the index over Logos
+          Storage.
+        run: |
+          set -eu
+          ./logosctl/bin/logosctl --config-dir ./session call package_downloader refreshCatalog
+          ./logosctl/bin/logosctl --config-dir ./session call package_downloader listRepositories \
+            > repositories.json
+          cat repositories.json
+        code_block: |
+          logosctl call package_downloader refreshCatalog
+          logosctl call package_downloader listRepositories
+        expect_contains:
+          - "doctest-catalog"
+
+      - title: "Check that the index came from Logos Storage"
+        text: |
+          `indexSource` is `logos`. `indexFallbackError` is empty, because
+          Logos Storage didn't fail.
+        run: |
+          jq -e '.result[] | select(.name == "doctest-catalog")
+                 | .indexSource == "logos" and .indexFallbackError == ""' repositories.json
+        code_block: |
+          jq -e '.result[] | select(.name == "doctest-catalog")
+                 | .indexSource == "logos" and .indexFallbackError == ""' repositories.json
+        expect_contains:
+          - "true"
+
+  - title: "Fall back to HTTPS when Logos Storage fails"
+    step: true
+    text: |
+      No node holds the index anymore. The downloader tries Logos Storage first.
+      When it fails, it fetches the index from the HTTPS URL.
+    steps:
+      - title: "Delete the index"
+        text: |
+          Delete the index on the release node and on our node, which kept a
+          copy from the first fetch. The name still resolves, but no node has
+          the index anymore.
+        run: |
+          set -eu
+          curl --fail-with-body -sS -X DELETE "http://127.0.0.1:8080/api/storage/v1/data/$(cat index-cid.txt)"
+          ./logosctl/bin/logosctl --config-dir ./session call storage_module remove "$(cat index-cid.txt)"
+        code_block: |
+          curl -X DELETE "http://127.0.0.1:8080/api/storage/v1/data/$(cat index-cid.txt)"
+          logosctl call storage_module remove "$(cat index-cid.txt)"
+
+      - title: "Refresh the catalogue"
+        text: |
+          The Logos Storage attempt can last up to 2 minutes: 60 seconds to
+          resolve the name, then 60 seconds to fetch the index.
+        run: |
+          set -eu
+
+          ./logosctl/bin/logosctl --config-dir ./session call package_downloader refreshCatalog \
+            > refresh-fallback.json 2>&1 &
+
+          # Take 10 seconds as buffer.
+          for _ in $(seq 130); do
+            ./logosctl/bin/logosctl --config-dir ./session call package_downloader listRepositories \
+              > repositories-fallback.json
+            jq -e '.result[] | select(.name == "doctest-catalog") | .indexSource == "http"' \
+              repositories-fallback.json > /dev/null && break
+            sleep 1
+          done
+
+          cat repositories-fallback.json
+        code_block: |
+          logosctl call package_downloader refreshCatalog
+          logosctl call package_downloader listRepositories
+        expect_contains:
+          - "doctest-catalog"
+
+      - title: "Check that the index came from HTTPS"
+        text: |
+          `indexSource` is `http`. `indexFallbackError` names the Logos Storage
+          address that failed, and the reason.
+        run: |
+          jq -e '.result[] | select(.name == "doctest-catalog")
+                 | .indexSource == "http"
+                   and (.indexFallbackError | startswith("logos:logos.dev:"))' repositories-fallback.json
+        code_block: |
+          jq -e '.result[] | select(.name == "doctest-catalog")
+                 | .indexSource == "http"
+                   and (.indexFallbackError | startswith("logos:logos.dev:"))' repositories-fallback.json
+        expect_contains:
+          - "true"
+
+  - title: "Clean up"
+    step: true
+    steps:
+      - title: "Stop the daemon, the release node and the HTTPS server"
+        run: |
+          ./logosctl/bin/logosctl --config-dir ./session stop
+          kill "$(cat node.pid)"
+          kill "$(cat caddy.pid)"
+        code_block: |
+          logosctl stop
