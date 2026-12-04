@@ -364,7 +364,7 @@ sections:
 
       - title: "Write logos-repo.json"
         text: |
-          `indexUrls` gives the addresses of the index: the name on Logos Storage
+          `indexUrls` gives the URLs of the index: the name on Logos Storage
           first, then the HTTPS URL as a fallback.
         run: |
           set -eu
