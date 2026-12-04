@@ -71,7 +71,7 @@ std::shared_ptr<StorageFetcher> makeStorageFetcher(LogosModules& modules,
         };
 
     StorageFetcher::IsNameKey isNameKey =
-        [&modules](const std::string& key, bool& nameKey) {
+        [&modules](const std::string& key, bool& isNameKey) {
             const StdLogosResult r = modules.storage_module.isNameKey(key);
 
             if (!r.success) {
@@ -82,7 +82,7 @@ std::shared_ptr<StorageFetcher> makeStorageFetcher(LogosModules& modules,
                 return std::string("the storage module did not say if the key is a name key");
             }
 
-            nameKey = r.value.get<bool>();
+            isNameKey = r.value.get<bool>();
 
             return std::string();
         };

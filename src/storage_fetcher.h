@@ -27,7 +27,7 @@ public:
 
     // Returns "" and sets nameKey, or returns why the key cannot be checked.
     // nameKey is true for a name key, false for a dataset CID.
-    using IsNameKey = std::function<std::string(const std::string& key, bool& nameKey)>;
+    using IsNameKey = std::function<std::string(const std::string& key, bool& isNameKey)>;
     using NameResolve = std::function<std::string(const std::string& nameKey)>;
     using OnStorageNameResolveDone = std::function<Unsubscribe(std::function<void(const std::string& payload)>)>;
     using NodeRunning = std::function<bool()>;
