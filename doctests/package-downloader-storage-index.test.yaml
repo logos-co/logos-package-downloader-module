@@ -227,9 +227,8 @@ sections:
       The daemon loads the package downloader at start, and the storage module
       with it.
 
-      The storage module manages the node configuration in
-      `$HOME/.logos_storage/config.json`: it reads it before `init` and saves it
-      after.
+      `init` saves the node configuration in the storage module's own folder.
+      The node uses it when it starts.
 
       `logosctl` is both the Logos daemon and its client. `lgpm` installs
       `.lgx` packages into a modules directory.
@@ -261,22 +260,29 @@ sections:
         expect_contains:
           - "storage_module"
 
-      - title: "Write the node configuration"
+      - title: "Start the daemon"
         text: |
-          The storage module reads this file when the node starts. Write it
-          before you start the daemon.
+          The catalog is fetched with libcurl, which needs to be told to trust
+          our self-signed certificate.
+        run: 'mkdir -p home && HOME="$(pwd)/home" SSL_CERT_FILE="$(pwd)/localhost.crt" ./logosctl/bin/logosctl --config-dir ./session -D --detach'
+        code_block: "HOME=$(pwd)/home SSL_CERT_FILE=$(pwd)/localhost.crt logosctl --config-dir ./session -D --detach"
 
+      - title: "Save the node configuration"
+        text: |
           Here we provide our own bootstrap node, which overrides the ones the
           network preset would supply.
 
           But we still provide a network name: the downloader uses storage only when
           it matches the network in `logos:<network>:<name key>`.
+
+          `init` doesn't start the node. When the downloader starts the node
+          later, it uses this configuration.
         run: |
           set -eu
 
-          mkdir -p "$(pwd)/storage-data" "$(pwd)/home/.logos_storage"
+          mkdir -p "$(pwd)/storage-data"
 
-          cat > home/.logos_storage/config.json <<EOF
+          cat > config.json <<EOF
           {
               "data-dir": "$(pwd)/storage-data",
               "log-level": "DEBUG",
@@ -287,10 +293,10 @@ sections:
               "bootstrap-node": ["$(cat spr.txt)"]
           }
           EOF
-        code_block: |
-          mkdir -p home/.logos_storage
 
-          cat > home/.logos_storage/config.json <<EOF
+          ./logosctl/bin/logosctl --config-dir ./session call storage_module init @config.json
+        code_block: |
+          cat > config.json <<EOF
           {
               "data-dir": "$(pwd)/storage-data",
               "network": "logos.dev",
@@ -299,14 +305,10 @@ sections:
               "bootstrap-node": ["$(cat spr.txt)"]
           }
           EOF
-        check_file: "home/.logos_storage/config.json"
 
-      - title: "Start the daemon"
-        text: |
-          The catalog is fetched with libcurl, which needs to be told to trust
-          our self-signed certificate.
-        run: 'HOME="$(pwd)/home" SSL_CERT_FILE="$(pwd)/localhost.crt" ./logosctl/bin/logosctl --config-dir ./session -D --detach'
-        code_block: "HOME=$(pwd)/home SSL_CERT_FILE=$(pwd)/localhost.crt logosctl --config-dir ./session -D --detach"
+          logosctl call storage_module init @config.json
+        expect_contains:
+          - '"result":true'
 
       - title: "Start the downloader"
         text: |
