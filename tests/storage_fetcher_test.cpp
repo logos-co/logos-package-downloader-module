@@ -51,8 +51,8 @@ const StorageFetcher::DownloadCancel unusedCancel =
 
 // Every key is a dataset CID.
 const StorageFetcher::IsNameKey unusedIsNameKey =
-    [](const std::string&, bool& nameKey) {
-        nameKey = false;
+    [](const std::string&, bool& isNameKey) {
+        isNameKey = false;
         return std::string();
     };
 
@@ -66,8 +66,8 @@ const StorageFetcher::OnStorageNameResolveDone unusedNameResolveDone =
 
 // name-1 is a name key, any other key a dataset CID.
 const StorageFetcher::IsNameKey isNameKey =
-    [](const std::string& key, bool& nameKey) {
-        nameKey = key == "name-1";
+    [](const std::string& key, bool& isNameKey) {
+        isNameKey = key == "name-1";
         return std::string();
     };
 

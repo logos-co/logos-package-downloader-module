@@ -313,13 +313,13 @@ lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std:
 
     // The key is a dataset CID, or a name key that points to one.
     std::string cid = key;
-    bool nameKey = false;
+    bool isNameKey = false;
 
-    if (std::string err = m_isNameKey(key, nameKey); !err.empty()) {
+    if (std::string err = m_isNameKey(key, isNameKey); !err.empty()) {
         return {false, "cannot check " + key + ": " + err};
     }
 
-    if (nameKey) {
+    if (isNameKey) {
         if (lgpd::FetchResult resolved = resolveName(key, cid); !resolved.ok) {
             return resolved;
         }
@@ -541,8 +541,8 @@ void StorageFetcher::onNameResolveDone(const std::string& payload) {
 
     std::lock_guard<std::mutex> lock(m_mutex);
 
-    // The event of a resolve that timed out can answer a later resolve of the
-    // same key, as for manifests: its cid is still valid.
+    // m_pendingResolves deletes a pending resolve on timeout. Here we check that
+    // a resolve is still waiting for this event.
     auto it = m_pendingResolves.find(nameKey);
     if (it == m_pendingResolves.end()) {
         return;
