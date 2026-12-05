@@ -74,6 +74,11 @@ std::shared_ptr<StorageFetcher> makeStorageFetcher(LogosModules& modules,
         [&modules](const std::string& key, bool& isNameKey) {
             const StdLogosResult r = modules.storage_module.isNameKey(key);
 
+            // On a timeout, storage_module gives no error message.
+            if (!r.success && r.error.empty()) {
+                return std::string("the storage module did not answer whether the key is a name key");
+            }
+
             if (!r.success) {
                 return r.error;
             }
