@@ -461,8 +461,8 @@ sections:
 
       - title: "Refresh the catalogue"
         text: |
-          The Logos Storage attempt can last up to 2 minutes: 60 seconds to
-          resolve the name, then 60 seconds to fetch the index.
+          The Logos Storage attempt can last up to 20 seconds: 10 seconds to
+          resolve the name, then 10 seconds to fetch the index.
         run: |
           set -eu
 
@@ -470,7 +470,7 @@ sections:
             > refresh-fallback.json 2>&1 &
 
           # Take 10 seconds as buffer.
-          for _ in $(seq 130); do
+          for _ in $(seq 30); do
             ./logosctl/bin/logosctl --config-dir ./session call package_downloader listRepositories \
               > repositories-fallback.json
             jq -e '.result[] | select(.name == "doctest-catalog") | .indexSource == "http"' \

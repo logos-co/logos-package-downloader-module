@@ -42,6 +42,8 @@ public:
     // The transfer has no total limit: it gives up
     // after 60 seconds without a progress event.
     // A node that is not running gets 90 seconds to start.
+    // An index (get) gets 10 seconds for the resolve and 10 for the manifest:
+    // the catalog read waits for it, then falls back to HTTP.
     StorageFetcher(
         DownloadToUrl downloadToUrl,
         OnStorageDownloadDone onStorageDownloadDone,
@@ -58,7 +60,8 @@ public:
         std::chrono::milliseconds manifestTimeout = std::chrono::seconds(60),
         std::chrono::milliseconds resolveTimeout = std::chrono::seconds(60),
         AwaitNode awaitNode = {},
-        std::chrono::milliseconds startTimeout = std::chrono::seconds(90));
+        std::chrono::milliseconds startTimeout = std::chrono::seconds(90),
+        std::chrono::milliseconds indexTimeout = std::chrono::seconds(10));
 
     ~StorageFetcher() override;
 
@@ -81,12 +84,15 @@ public:
                                 const lgpd::ProgressFn& onProgress) override;
 
 private:
-    lgpd::FetchResult fetchManifest(const std::string& cid);
+    lgpd::FetchResult fetchManifest(const std::string& cid, std::chrono::milliseconds timeout);
 
     // On success, cid is the dataset CID that the name record gives.
-    lgpd::FetchResult resolveName(const std::string& nameKey, std::string& cid);
+    lgpd::FetchResult resolveName(const std::string& nameKey, std::string& cid,
+                                  std::chrono::milliseconds timeout);
     lgpd::FetchResult fetchToFile(const std::string& url, const std::string& path,
-                                  const lgpd::ProgressFn& onProgress);
+                                  const lgpd::ProgressFn& onProgress,
+                                  std::chrono::milliseconds resolveTimeout,
+                                  std::chrono::milliseconds manifestTimeout);
 
     void onDownloadDone(const std::string& payload);
     void onDownloadProgress(const std::string& payload);
@@ -123,6 +129,7 @@ private:
     std::chrono::milliseconds m_manifestTimeout;
     std::chrono::milliseconds m_resolveTimeout;
     std::chrono::milliseconds m_startTimeout;
+    std::chrono::milliseconds m_indexTimeout;
 
     std::mutex m_mutex;
 

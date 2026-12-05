@@ -1077,6 +1077,39 @@ LOGOS_TEST(getToFile_times_out_when_no_peer_resolves_the_name_key) {
     LOGOS_ASSERT_FALSE(downloaded);
 }
 
+// An index uses the short index timeout, not the package one: the catalog read
+// can still fall back to HTTP before its caller gives up.
+LOGOS_TEST(get_gives_up_on_an_index_after_the_index_timeout) {
+    StorageFetcher::DownloadToUrl downloadToUrl =
+        [](const std::string&, const std::string&) { return std::string(); };
+
+    StorageFetcher::DownloadManifest downloadManifest =
+        [](const std::string&) { return std::string(); };
+
+    StorageFetcher::OnStorageDownloadManifestDone onManifestDone =
+        [](std::function<void(const std::string&)>) { return StorageFetcher::Unsubscribe([]() {}); };
+
+    NameResolver resolver;
+
+    const std::chrono::milliseconds packageTimeout = std::chrono::seconds(30);
+
+    StorageFetcher fetcher(downloadToUrl, unusedDone, unusedProgress, unusedCancel,
+                           downloadManifest, onManifestDone,
+                           isNameKey, unusedNameResolve, resolver.subscribe(),
+                           nodeRunning, network, packageTimeout, packageTimeout, packageTimeout,
+                           StorageFetcher::AwaitNode{}, std::chrono::seconds(90), shortTimeout);
+    fetcher.subscribe();
+
+    const auto start = std::chrono::steady_clock::now();
+    std::string body;
+    lgpd::FetchResult r = fetcher.get("logos:logos.test:name-1", body);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    LOGOS_ASSERT_FALSE(r.ok);
+    LOGOS_ASSERT_TRUE(r.error.find("no peer replied for name-1") != std::string::npos);
+    LOGOS_ASSERT_TRUE(elapsed < std::chrono::seconds(5));
+}
+
 LOGOS_TEST(getToFile_downloads_nothing_when_the_key_cannot_be_checked) {
     bool downloaded = false;
     bool manifestFetched = false;

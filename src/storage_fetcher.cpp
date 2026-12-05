@@ -27,7 +27,8 @@ StorageFetcher::StorageFetcher(DownloadToUrl downloadToUrl, OnStorageDownloadDon
                                std::chrono::milliseconds manifestTimeout,
                                std::chrono::milliseconds resolveTimeout,
                                AwaitNode awaitNode,
-                               std::chrono::milliseconds startTimeout)
+                               std::chrono::milliseconds startTimeout,
+                               std::chrono::milliseconds indexTimeout)
     : m_downloadToUrl(std::move(downloadToUrl))
     , m_downloadCancel(std::move(downloadCancel))
     , m_downloadManifest(std::move(downloadManifest))
@@ -44,6 +45,7 @@ StorageFetcher::StorageFetcher(DownloadToUrl downloadToUrl, OnStorageDownloadDon
     , m_manifestTimeout(manifestTimeout)
     , m_resolveTimeout(resolveTimeout)
     , m_startTimeout(startTimeout)
+    , m_indexTimeout(indexTimeout)
 {
 }
 
@@ -121,7 +123,8 @@ void StorageFetcher::cancelPendingDownloads(const std::string& reason) {
     m_pendingResolves.clear();
 }
 
-lgpd::FetchResult StorageFetcher::fetchManifest(const std::string& cid) {
+lgpd::FetchResult StorageFetcher::fetchManifest(const std::string& cid,
+                                                std::chrono::milliseconds timeout) {
     std::future<lgpd::FetchResult> done;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -147,7 +150,7 @@ lgpd::FetchResult StorageFetcher::fetchManifest(const std::string& cid) {
         return {false, std::move(err)};
     }
 
-    if (done.wait_for(m_manifestTimeout) != std::future_status::ready) {
+    if (done.wait_for(timeout) != std::future_status::ready) {
         bool dropped = false;
         {
             // Get a mutex for m_pending
@@ -166,7 +169,8 @@ lgpd::FetchResult StorageFetcher::fetchManifest(const std::string& cid) {
     return done.get();
 }
 
-lgpd::FetchResult StorageFetcher::resolveName(const std::string& nameKey, std::string& cid) {
+lgpd::FetchResult StorageFetcher::resolveName(const std::string& nameKey, std::string& cid,
+                                              std::chrono::milliseconds timeout) {
     std::future<Resolved> done;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -192,7 +196,7 @@ lgpd::FetchResult StorageFetcher::resolveName(const std::string& nameKey, std::s
         return {false, "cannot resolve " + nameKey + ": " + err};
     }
 
-    if (done.wait_for(m_resolveTimeout) != std::future_status::ready) {
+    if (done.wait_for(timeout) != std::future_status::ready) {
         bool dropped = false;
         {
             std::lock_guard<std::mutex> lock(m_mutex);
@@ -219,9 +223,16 @@ lgpd::FetchResult StorageFetcher::resolveName(const std::string& nameKey, std::s
 
 lgpd::FetchResult StorageFetcher::get(const std::string& cid, std::string& out) {
     const fs::path tmp = fs::temp_directory_path() / ("lgpd-storage-" + cid);
-    const lgpd::FetchResult fetched = getToFile(cid, tmp.string());
+    // An index: short timeouts, so the catalog read can still fall back to HTTP.
+    const lgpd::FetchResult fetched =
+        fetchToFile(cid, tmp.string(), lgpd::ProgressFn{}, m_indexTimeout, m_indexTimeout);
 
     std::error_code ec;
+
+    if (!fetched.ok) {
+        fprintf(stderr, "StorageFetcher: storage download of %s failed: %s\n", cid.c_str(),
+                fetched.error.c_str());
+    }
 
     if (!fetched.ok) {
         fs::remove(tmp, ec);
@@ -284,7 +295,7 @@ lgpd::FetchResult StorageFetcher::getToFile(const std::string& url, const std::s
 
 lgpd::FetchResult StorageFetcher::getToFile(const std::string& url, const std::string& path,
                                             const lgpd::ProgressFn& onProgress) {
-    lgpd::FetchResult result = fetchToFile(url, path, onProgress);
+    lgpd::FetchResult result = fetchToFile(url, path, onProgress, m_resolveTimeout, m_manifestTimeout);
 
     if (!result.ok) {
         fprintf(stderr, "StorageFetcher: storage download of %s failed: %s\n", url.c_str(),
@@ -295,7 +306,9 @@ lgpd::FetchResult StorageFetcher::getToFile(const std::string& url, const std::s
 }
 
 lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std::string& path,
-                                              const lgpd::ProgressFn& onProgress) {
+                                              const lgpd::ProgressFn& onProgress,
+                                              std::chrono::milliseconds resolveTimeout,
+                                              std::chrono::milliseconds manifestTimeout) {
     // url is logos:<network>:<key>, the network was checked by canHandle.
     const std::string key = url.substr(url.rfind(':') + 1);
 
@@ -320,7 +333,7 @@ lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std:
     }
 
     if (isNameKey) {
-        if (lgpd::FetchResult resolved = resolveName(key, cid); !resolved.ok) {
+        if (lgpd::FetchResult resolved = resolveName(key, cid, resolveTimeout); !resolved.ok) {
             return resolved;
         }
     }
@@ -339,7 +352,7 @@ lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std:
     //
     // The manifest is needed anyway to do the download but this mechanism is not supported
     // by downloadToUrl, it relies on timeout.
-    if (lgpd::FetchResult manifest = fetchManifest(cid); !manifest.ok) {
+    if (lgpd::FetchResult manifest = fetchManifest(cid, manifestTimeout); !manifest.ok) {
         return manifest;
     }
 
