@@ -148,8 +148,7 @@ sections:
 
       - title: "The node is running"
         text: |
-          The downloader loads the configuration, initialises the node and
-          starts it.
+          The downloader starts the node that the doctest initialised.
         run: |
           set -eu
 
