@@ -1,5 +1,6 @@
 #include "storage_fetcher.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdint>
@@ -222,7 +223,10 @@ lgpd::FetchResult StorageFetcher::resolveName(const std::string& nameKey, std::s
 }
 
 lgpd::FetchResult StorageFetcher::get(const std::string& cid, std::string& out) {
-    const fs::path tmp = fs::temp_directory_path() / ("lgpd-storage-" + cid);
+    // A name key URL has ':', which Windows refuses in a file name.
+    std::string fileName = "lgpd-storage-" + cid;
+    std::replace(fileName.begin(), fileName.end(), ':', '-');
+    const fs::path tmp = fs::temp_directory_path() / fileName;
     // An index: short timeouts, so the catalog read can still fall back to HTTP.
     const lgpd::FetchResult fetched =
         fetchToFile(cid, tmp.string(), lgpd::ProgressFn{}, m_indexTimeout, m_indexTimeout);
