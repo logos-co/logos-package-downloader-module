@@ -42,7 +42,7 @@ public:
     // The transfer has no total limit: it gives up
     // after 60 seconds without a progress event.
     // A node that is not running gets 90 seconds to start.
-    // An index (get) gets 10 seconds for the resolve and 10 for the manifest:
+    // An index (get) gets 15 seconds for the resolve and 15 for the manifest:
     // the catalog read waits for it, then falls back to HTTP.
     StorageFetcher(
         DownloadToUrl downloadToUrl,
@@ -61,7 +61,7 @@ public:
         std::chrono::milliseconds resolveTimeout = std::chrono::seconds(60),
         AwaitNode awaitNode = {},
         std::chrono::milliseconds startTimeout = std::chrono::seconds(90),
-        std::chrono::milliseconds indexTimeout = std::chrono::seconds(10));
+        std::chrono::milliseconds indexTimeout = std::chrono::seconds(15));
 
     ~StorageFetcher() override;
 
