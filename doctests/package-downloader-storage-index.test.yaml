@@ -101,6 +101,51 @@ sections:
           curl -sS -H 'Accept: text/plain' http://127.0.0.1:8080/api/storage/v1/spr > spr.txt
         check_file: "spr.txt"
 
+      - title: "Start a peer"
+        text: |
+          The release node needs a peer to store the name record. Our node is
+          not this peer: it stays off until the downloader starts it.
+        run: |
+          set -eu
+
+          mkdir -p peer-data
+
+          ./storage-node/bin/storage \
+            --data-dir="$(pwd)/peer-data" \
+            --api-port=8090 \
+            --listen-port=8091 \
+            --nat=extip:127.0.0.1 \
+            --bootstrap-node="$(cat spr.txt)" \
+            --log-level=DEBUG \
+            --log-file="$(pwd)/peer-data/storage.log" \
+            > peer.log 2>&1 &
+
+          echo $! > peer.pid
+
+          ready=false
+          for _ in $(seq 60); do
+            if curl -sf http://127.0.0.1:8090/api/storage/v1/debug/info | jq -e '.spr != ""' > /dev/null; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+
+          if ! $ready; then
+            cat peer.log
+            exit 1
+          fi
+
+          echo "Peer up"
+        code_block: |
+          storage --data-dir=./peer-data \
+            --api-port=8090 \
+            --listen-port=8091 \
+            --nat=extip:127.0.0.1 \
+            --bootstrap-node="$(cat spr.txt)" &
+        expect_contains:
+          - "Peer up"
+
   - title: "Serve a catalog over local HTTPS"
     step: true
     text: |
@@ -312,27 +357,6 @@ sections:
         expect_contains:
           - '"success":true'
 
-      - title: "Start the storage node"
-        text: |
-          `startStorage` starts the node now, instead of at the first download.
-          The release node then has a peer to store the name record.
-        run: |
-          set -eu
-
-          ./logosctl/bin/logosctl --config-dir ./session call package_downloader startStorage
-
-          for _ in $(seq 60); do
-            state=$(./logosctl/bin/logosctl --config-dir ./session call package_downloader getStorageState)
-            case "$state" in *'"running"'*) break ;; esac
-            sleep 1
-          done
-
-          echo "$state"
-        code_block: |
-          logosctl call package_downloader startStorage
-          logosctl call package_downloader getStorageState
-        expect_contains:
-          - '"state":"running"'
 
   - title: "Publish the index under a name"
     step: true
@@ -413,8 +437,8 @@ sections:
 
       - title: "Refresh the catalogue"
         text: |
-          The downloader resolves the name, then fetches the index over Logos
-          Storage.
+          The downloader starts the node, resolves the name, then fetches the
+          index over Logos Storage.
         run: |
           set -eu
           ./logosctl/bin/logosctl --config-dir ./session call package_downloader refreshCatalog
@@ -503,10 +527,11 @@ sections:
   - title: "Clean up"
     step: true
     steps:
-      - title: "Stop the daemon, the release node and the HTTPS server"
+      - title: "Stop the daemon, the release node, the peer and the HTTPS server"
         run: |
           ./logosctl/bin/logosctl --config-dir ./session stop
           kill "$(cat node.pid)"
+          kill "$(cat peer.pid)"
           kill "$(cat caddy.pid)"
         code_block: |
           logosctl stop
