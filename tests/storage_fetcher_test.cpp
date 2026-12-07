@@ -1110,6 +1110,100 @@ LOGOS_TEST(get_gives_up_on_an_index_after_the_index_timeout) {
     LOGOS_ASSERT_TRUE(elapsed < std::chrono::seconds(5));
 }
 
+// The node start counts in the index timeout: the resolve only gets what is left.
+LOGOS_TEST(get_counts_the_node_start_in_the_index_timeout) {
+    StorageFetcher::DownloadToUrl downloadToUrl =
+        [](const std::string&, const std::string&) { return std::string(); };
+
+    StorageFetcher::DownloadManifest downloadManifest =
+        [](const std::string&) { return std::string(); };
+
+    StorageFetcher::OnStorageDownloadManifestDone onManifestDone =
+        [](std::function<void(const std::string&)>) { return StorageFetcher::Unsubscribe([]() {}); };
+
+    std::chrono::milliseconds startWait(0);
+
+    StorageFetcher::AwaitNode awaitNode = [&](std::chrono::milliseconds timeout) {
+        startWait = timeout;
+        std::this_thread::sleep_for(std::chrono::milliseconds(80));
+        return std::string();
+    };
+
+    NameResolver resolver;
+
+    const std::chrono::milliseconds packageTimeout = std::chrono::seconds(30);
+    const std::chrono::milliseconds indexTimeout(100);
+
+    StorageFetcher fetcher(downloadToUrl, unusedDone, unusedProgress, unusedCancel,
+                           downloadManifest, onManifestDone,
+                           isNameKey, unusedNameResolve, resolver.subscribe(),
+                           nodeRunning, network, packageTimeout, packageTimeout, packageTimeout,
+                           awaitNode, std::chrono::seconds(90), indexTimeout);
+    fetcher.subscribe();
+
+    const auto start = std::chrono::steady_clock::now();
+    std::string body;
+    lgpd::FetchResult r = fetcher.get("logos:logos.test:name-1", body);
+    const auto elapsed = std::chrono::steady_clock::now() - start;
+
+    LOGOS_ASSERT_FALSE(r.ok);
+    LOGOS_ASSERT_TRUE(r.error.find("no peer replied for name-1") != std::string::npos);
+    LOGOS_ASSERT_TRUE(startWait == indexTimeout);
+    LOGOS_ASSERT_TRUE(elapsed < std::chrono::milliseconds(500));
+}
+
+// An index transfer stops at the index timeout, even while it makes progress.
+LOGOS_TEST(get_gives_up_on_an_index_that_still_makes_progress_at_the_index_timeout) {
+    std::function<void(const std::string&)> fireDone;
+    std::function<void(const std::string&)> fireProgress;
+    std::thread storage;
+
+    StorageFetcher::DownloadToUrl downloadToUrl =
+        [&](const std::string& cid, const std::string&) {
+            storage = std::thread([&, cid]() {
+                for (int i = 0; i < 20; ++i) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+                    fireProgress(buildProgressPayload(cid, 100, 2000));
+                }
+
+                fireDone(buildPayload(cid, true));
+            });
+
+            return std::string();
+        };
+
+    StorageFetcher::OnStorageDownloadDone onStorageDownloadDone =
+        [&](std::function<void(const std::string&)> callback) {
+            fireDone = std::move(callback);
+            return StorageFetcher::Unsubscribe([]() {});
+        };
+
+    StorageFetcher::OnStorageDownloadProgress onStorageDownloadProgress =
+        [&](std::function<void(const std::string&)> callback) {
+            fireProgress = std::move(callback);
+            return StorageFetcher::Unsubscribe([]() {});
+        };
+
+    const std::chrono::milliseconds stallTimeout(200);
+    const std::chrono::milliseconds indexTimeout(100);
+
+    Manifest manifest;
+    StorageFetcher fetcher(downloadToUrl, onStorageDownloadDone, onStorageDownloadProgress, unusedCancel,
+                           manifest.fetch(), manifest.subscribe(),
+                           unusedIsNameKey, unusedNameResolve, unusedNameResolveDone,
+                           nodeRunning, network, stallTimeout, shortTimeout, shortTimeout,
+                           StorageFetcher::AwaitNode{}, std::chrono::seconds(90), indexTimeout);
+    fetcher.subscribe();
+
+    std::string body;
+    lgpd::FetchResult r = fetcher.get("logos:logos.test:cid-1", body);
+
+    storage.join();
+
+    LOGOS_ASSERT_FALSE(r.ok);
+    LOGOS_ASSERT_TRUE(r.error.find("timed out") != std::string::npos);
+}
+
 LOGOS_TEST(getToFile_downloads_nothing_when_the_key_cannot_be_checked) {
     bool downloaded = false;
     bool manifestFetched = false;

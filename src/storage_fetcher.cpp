@@ -15,6 +15,18 @@
 
 namespace fs = std::filesystem;
 
+namespace {
+
+// The time until `endBy`, 0 once it is past.
+std::chrono::milliseconds timeLeft(std::chrono::steady_clock::time_point endBy) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+        endBy - std::chrono::steady_clock::now());
+
+    return std::max(left, std::chrono::milliseconds(0));
+}
+
+}  // namespace
+
 StorageFetcher::StorageFetcher(DownloadToUrl downloadToUrl, OnStorageDownloadDone onStorageDownloadDone,
                                OnStorageDownloadProgress onStorageDownloadProgress,
                                DownloadCancel downloadCancel, DownloadManifest downloadManifest,
@@ -29,7 +41,7 @@ StorageFetcher::StorageFetcher(DownloadToUrl downloadToUrl, OnStorageDownloadDon
                                std::chrono::milliseconds resolveTimeout,
                                AwaitNode awaitNode,
                                std::chrono::milliseconds startTimeout,
-                               std::chrono::milliseconds indexTimeout)
+                               std::chrono::milliseconds storageIndexTimeout)
     : m_downloadToUrl(std::move(downloadToUrl))
     , m_downloadCancel(std::move(downloadCancel))
     , m_downloadManifest(std::move(downloadManifest))
@@ -46,7 +58,7 @@ StorageFetcher::StorageFetcher(DownloadToUrl downloadToUrl, OnStorageDownloadDon
     , m_manifestTimeout(manifestTimeout)
     , m_resolveTimeout(resolveTimeout)
     , m_startTimeout(startTimeout)
-    , m_indexTimeout(indexTimeout)
+    , m_storageIndexTimeout(storageIndexTimeout)
 {
 }
 
@@ -227,9 +239,18 @@ lgpd::FetchResult StorageFetcher::get(const std::string& cid, std::string& out) 
     std::string fileName = "lgpd-storage-" + cid;
     std::replace(fileName.begin(), fileName.end(), ':', '-');
     const fs::path tmp = fs::temp_directory_path() / fileName;
-    // An index: short timeouts, so the catalog read can still fall back to HTTP.
-    const lgpd::FetchResult fetched =
-        fetchToFile(cid, tmp.string(), lgpd::ProgressFn{}, m_indexTimeout, m_indexTimeout);
+    // Define the maximum budget to retrieve the catalog index over Storage.
+    const auto endBy = std::chrono::steady_clock::now() + m_storageIndexTimeout;
+    lgpd::FetchResult fetched;
+
+    if (m_awaitNode) {
+        fetched.error = m_awaitNode(m_storageIndexTimeout);
+    }
+
+    if (fetched.error.empty()) {
+        fetched = fetchToFile(cid, tmp.string(), lgpd::ProgressFn{}, m_resolveTimeout,
+                              m_manifestTimeout, endBy);
+    }
 
     std::error_code ec;
 
@@ -299,7 +320,8 @@ lgpd::FetchResult StorageFetcher::getToFile(const std::string& url, const std::s
 
 lgpd::FetchResult StorageFetcher::getToFile(const std::string& url, const std::string& path,
                                             const lgpd::ProgressFn& onProgress) {
-    lgpd::FetchResult result = fetchToFile(url, path, onProgress, m_resolveTimeout, m_manifestTimeout);
+    lgpd::FetchResult result = fetchToFile(url, path, onProgress, m_resolveTimeout, m_manifestTimeout,
+                                           std::chrono::steady_clock::time_point::max());
 
     if (!result.ok) {
         fprintf(stderr, "StorageFetcher: storage download of %s failed: %s\n", url.c_str(),
@@ -312,8 +334,9 @@ lgpd::FetchResult StorageFetcher::getToFile(const std::string& url, const std::s
 lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std::string& path,
                                               const lgpd::ProgressFn& onProgress,
                                               std::chrono::milliseconds resolveTimeout,
-                                              std::chrono::milliseconds manifestTimeout) {
-    // url is logos:<network>:<key>, the network was checked by canHandle.
+                                              std::chrono::milliseconds manifestTimeout,
+                                              std::chrono::steady_clock::time_point endBy) {
+    // url is logos:<network>:<key>, the network was checked by the caller.
     const std::string key = url.substr(url.rfind(':') + 1);
 
     if (!m_nodeRunning()) {
@@ -337,7 +360,10 @@ lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std:
     }
 
     if (isNameKey) {
-        if (lgpd::FetchResult resolved = resolveName(key, cid, resolveTimeout); !resolved.ok) {
+        const auto resolveWait = std::min(resolveTimeout, timeLeft(endBy));
+        lgpd::FetchResult resolved = resolveName(key, cid, resolveWait);
+
+        if (!resolved.ok) {
             return resolved;
         }
     }
@@ -356,7 +382,10 @@ lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std:
     //
     // The manifest is needed anyway to do the download but this mechanism is not supported
     // by downloadToUrl, it relies on timeout.
-    if (lgpd::FetchResult manifest = fetchManifest(cid, manifestTimeout); !manifest.ok) {
+    const auto manifestWait = std::min(manifestTimeout, timeLeft(endBy));
+    lgpd::FetchResult manifest = fetchManifest(cid, manifestWait);
+
+    if (!manifest.ok) {
         return manifest;
     }
 
@@ -406,7 +435,8 @@ lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std:
                 break;
             }
 
-            deadline = it->second.lastProgress + m_stallTimeout;
+            // Stops after m_stallTimeout without progress, or at endBy.
+            deadline = std::min(it->second.lastProgress + m_stallTimeout, endBy);
 
             if (std::chrono::steady_clock::now() >= deadline) {
                 m_pending.erase(it);
