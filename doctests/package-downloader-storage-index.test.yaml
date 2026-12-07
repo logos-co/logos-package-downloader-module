@@ -447,7 +447,7 @@ sections:
           cat repositories.json
         code_block: |
           logosctl call package_downloader refreshCatalog
-          logosctl call package_downloader listRepositories
+          logosctl call package_downloader listRepositories > repositories.json
         expect_contains:
           - "doctest-catalog"
 
@@ -504,8 +504,9 @@ sections:
 
           cat repositories-fallback.json
         code_block: |
-          logosctl call package_downloader refreshCatalog
-          logosctl call package_downloader listRepositories
+          logosctl call package_downloader refreshCatalog &
+          sleep 30
+          logosctl call package_downloader listRepositories > repositories-fallback.json
         expect_contains:
           - "doctest-catalog"
 
