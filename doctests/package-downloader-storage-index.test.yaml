@@ -39,7 +39,7 @@ sections:
     steps:
       - title: "Build the Storage node"
         text: |
-          The names API comes with v0.6.0. This release has no binaries, so the
+          The names API comes with v0.6.0. This release doesn't have binaries, so the
           node is built from its source.
         run: "nix build 'github:logos-storage/logos-storage-nim/v0.6.0' -o storage-node"
         code_block: "nix build 'github:logos-storage/logos-storage-nim/v0.6.0' -o storage-node"
@@ -91,7 +91,7 @@ sections:
 
       - title: "Read its SPR"
         text: |
-          The Storage node's SPR (Storage Provider Record) will be used as bootstrap
+          The Storage node's SPR (Signed Peer Record) will be used as bootstrap
           node configuration for the package downloader.
         run: |
           set -eu
@@ -230,7 +230,7 @@ sections:
     steps:
       - title: "Write index.json"
         text: |
-          `index.json` lists the packages of the catalog. This one lists none:
+          `index.json` lists the packages of the catalog. This one is empty:
           the tutorial checks where the index comes from, not what it holds.
         run: |
           set -eu
@@ -351,7 +351,7 @@ sections:
 
       - title: "Start the downloader"
         text: |
-          The downloader does nothing until a consumer starts it.
+          The downloader waits until a consumer starts it.
         run: './logosctl/bin/logosctl --config-dir ./session call package_downloader start'
         code_block: 'logosctl call package_downloader start'
         expect_contains:
@@ -467,14 +467,14 @@ sections:
   - title: "Fall back to HTTPS when Logos Storage fails"
     step: true
     text: |
-      No node holds the index anymore. The downloader tries Logos Storage first.
+      The nodes don't hold the index anymore. The downloader tries Logos Storage first.
       When it fails, it fetches the index from the HTTPS URL.
     steps:
       - title: "Delete the index"
         text: |
           Delete the index on the release node and on our node, which kept a
-          copy from the first fetch. The name still resolves, but no node has
-          the index anymore.
+          copy from the first fetch. The name still resolves, but the nodes
+          don't have the index anymore.
         run: |
           set -eu
           curl --fail-with-body -sS -X DELETE "http://127.0.0.1:8080/api/storage/v1/data/$(cat index-cid.txt)"
