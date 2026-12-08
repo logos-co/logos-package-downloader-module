@@ -24,7 +24,7 @@ every other method is refused with `the downloader is not started` until then
 before the downloader watches the storage node.
 
 The storage node starts only when a download needs it: the first download that
-picks a `logos:` URL starts the node if it is not running, and waits up to 90 s
+picks a `logos:` URL starts the node if it is not running, and waits up to 10 s
 for it. Under `"any"` a node that does not come up in time falls back to HTTPS;
 under `"logos"` the download fails. A failed start is tried again by the next
 download, and so is a node stopped in the Storage app.

@@ -223,7 +223,7 @@ single-line declaration in the header into a provider method plus an auto-genera
   fetcher's `canHandle()` for a `logos:` URL, on the download's worker: `awaitStorage()`
   runs `launchStorage()` (`loadConfigOrDefault` → `init` → `start` on `storage_module`,
   async) when the state is `"idle"` or `"failed"`, then waits on a condition variable for
-  `"running"`, a failure, a stop or the 90 s timeout, rechecking `isRunning` every 5 s in
+  `"running"`, a failure, a stop or the 10 s timeout, rechecking `isRunning` every 5 s in
   case `storageStart` was missed. A start already under way is waited for, not repeated.
   The wait returns at once when `storage_module` is not ready or the source is `"http"`,
   so a host without the module holds no download. The library takes no lock across that

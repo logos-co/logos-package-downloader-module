@@ -41,10 +41,10 @@ public:
     // Default timeout for a name key resolve: 60 seconds.
     // The transfer has no total limit: it gives up
     // after 60 seconds without a progress event.
-    // A node that is not running gets 90 seconds to start.
-    // An index (get) gets 60 seconds in all: the node start, the resolve, the
-    // manifest and the transfer. The catalog read waits for it, then falls
-    // back to HTTP.
+    // A node that is not running gets 10 seconds to start (canHandle).
+    // An index (get) then gets 50 seconds in all: the resolve, the manifest and
+    // the transfer. So Logos Storage takes 60 seconds at most, then the catalog
+    // read falls back to HTTP.
     StorageFetcher(
         DownloadToUrl downloadToUrl,
         OnStorageDownloadDone onStorageDownloadDone,
@@ -61,8 +61,8 @@ public:
         std::chrono::milliseconds manifestTimeout = std::chrono::seconds(60),
         std::chrono::milliseconds resolveTimeout = std::chrono::seconds(60),
         AwaitNode awaitNode = {},
-        std::chrono::milliseconds startTimeout = std::chrono::seconds(90),
-        std::chrono::milliseconds storageIndexTimeout = std::chrono::seconds(60));
+        std::chrono::milliseconds startTimeout = std::chrono::seconds(10),
+        std::chrono::milliseconds storageIndexTimeout = std::chrono::seconds(50));
 
     ~StorageFetcher() override;
 

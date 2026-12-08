@@ -241,16 +241,8 @@ lgpd::FetchResult StorageFetcher::get(const std::string& cid, std::string& out) 
     const fs::path tmp = fs::temp_directory_path() / fileName;
     // Define the maximum budget to retrieve the catalog index over Storage.
     const auto endBy = std::chrono::steady_clock::now() + m_storageIndexTimeout;
-    lgpd::FetchResult fetched;
-
-    if (m_awaitNode) {
-        fetched.error = m_awaitNode(m_storageIndexTimeout);
-    }
-
-    if (fetched.error.empty()) {
-        fetched = fetchToFile(cid, tmp.string(), lgpd::ProgressFn{}, m_resolveTimeout,
-                              m_manifestTimeout, endBy);
-    }
+    const lgpd::FetchResult fetched =
+        fetchToFile(cid, tmp.string(), lgpd::ProgressFn{}, m_resolveTimeout, m_manifestTimeout, endBy);
 
     std::error_code ec;
 

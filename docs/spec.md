@@ -289,13 +289,13 @@ list repositories
   *start* nor the storage module becoming ready starts it, unless *start
   storage* asked for it. A download that picks a
   `logos:<network>:<cid>` URL on the storage network starts it and waits up
-  to 90 seconds; under "any"
+  to 10 seconds; under "any"
   it then falls back to HTTPS. Previews (*resolve dependencies*) never start
   it.
 - **A catalog read that fetches an index from Logos Storage starts the node.**
-  The whole attempt lasts 60 seconds at most: the node start, the name
-  resolve, the manifest and the transfer. Under "any" the read then falls
-  back to HTTPS.
+  The whole attempt lasts 60 seconds at most: 10 seconds to start the node,
+  then 50 seconds for the name resolve, the manifest and the transfer. Under
+  "any" the read then falls back to HTTPS.
 - **A catalog read that fetches an index lasts 120 seconds at most.** Logos
   Storage gets 60 seconds, then HTTPS gets 60 seconds. A consumer of the
   catalog waits 130 seconds for it: the 120 seconds plus a margin.
