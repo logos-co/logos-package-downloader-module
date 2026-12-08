@@ -464,12 +464,93 @@ sections:
         expect_contains:
           - "true"
 
-  - title: "Fall back to HTTPS when Logos Storage fails"
+  - title: "Fall back to a slow HTTPS server when Logos Storage fails"
     step: true
     text: |
       The nodes don't hold the index anymore. The downloader tries Logos Storage first.
-      When it fails, it fetches the index from the HTTPS URL.
+      When it fails, it fetches the index from the HTTPS URL, which answers after 50 seconds.
     steps:
+      - title: "Build Python"
+        run: "nix build nixpkgs#python3 -o python3"
+        code_block: "nix build nixpkgs#python3 -o python3"
+        check_file: "python3/bin/python3"
+
+      - title: "Start a slow server for the index"
+        text: |
+          It waits 50 seconds, then serves `www/index.json`.
+        run: |
+          set -eu
+
+          cat > slow_server.py <<'EOF'
+          import functools
+          import http.server
+          import time
+
+          class SlowHandler(http.server.SimpleHTTPRequestHandler):
+              def do_GET(self):
+                  time.sleep(50)
+                  super().do_GET()
+
+          handler = functools.partial(SlowHandler, directory="www")
+          http.server.ThreadingHTTPServer(("127.0.0.1", 8444), handler).serve_forever()
+          EOF
+
+          ./python3/bin/python3 slow_server.py > slow_server.log 2>&1 &
+          echo $! > slow_server.pid
+          echo "slow server started"
+        code_block: |
+          python3 slow_server.py &
+        expect_contains:
+          - "slow server started"
+
+      - title: "Send the index requests to the slow server"
+        text: |
+          Caddy passes `/index.json` to the slow server and serves the rest as before.
+        run: |
+          set -eu
+
+          # Wait until the old server has released the port
+          kill "$(cat caddy.pid)"
+          while kill -0 "$(cat caddy.pid)" 2>/dev/null; do sleep 1; done
+
+          cat > Caddyfile <<'EOF'
+          {
+              auto_https off
+              admin off
+          }
+
+          :8443 {
+              bind 127.0.0.1
+              tls localhost.crt localhost.key
+              root * www
+              reverse_proxy /index.json 127.0.0.1:8444
+              file_server
+          }
+          EOF
+
+          ./caddy/bin/caddy run --config Caddyfile --adapter caddyfile > caddy.log 2>&1 &
+          echo $! > caddy.pid
+
+          ready=false
+          for _ in $(seq 60); do
+            if curl -sk -o /dev/null https://127.0.0.1:8443/logos-repo.json; then
+              ready=true
+              break
+            fi
+            sleep 1
+          done
+
+          if ! $ready; then
+            cat caddy.log
+            exit 1
+          fi
+
+          echo "server up"
+        code_block: |
+          caddy run --config Caddyfile --adapter caddyfile &
+        expect_contains:
+          - "server up"
+
       - title: "Delete the index"
         text: |
           Delete the index on the release node and on our node, which kept a
@@ -485,15 +566,16 @@ sections:
 
       - title: "Refresh the catalogue"
         text: |
-          The Logos Storage attempt can last up to 60 seconds.
+          The Logos Storage attempt can last up to 60 seconds. The HTTPS server
+          then answers after 50 seconds.
         run: |
           set -eu
 
           ./logosctl/bin/logosctl --config-dir ./session call package_downloader refreshCatalog \
             > refresh-fallback.json 2>&1 &
 
-          # Take 10 seconds as buffer.
-          for _ in $(seq 70); do
+          # Take 20 seconds as buffer.
+          for _ in $(seq 130); do
             ./logosctl/bin/logosctl --config-dir ./session call package_downloader listRepositories \
               > repositories-fallback.json
             jq -e '.result[] | select(.name == "doctest-catalog") | .indexSource == "http"' \
@@ -504,7 +586,7 @@ sections:
           cat repositories-fallback.json
         code_block: |
           logosctl call package_downloader refreshCatalog &
-          sleep 60
+          sleep 120
           logosctl call package_downloader listRepositories > repositories-fallback.json
         expect_contains:
           - "doctest-catalog"
@@ -512,8 +594,10 @@ sections:
       - title: "Check that the index came from HTTPS"
         text: |
           `indexSource` is `http`. `indexStorageError` gives the Logos Storage
-          URL that failed, with the reason.
+          URL that failed, with the reason. The slow server served the index.
         run: |
+          set -eu
+          grep -q "GET /index.json" slow_server.log
           jq -e '.result[] | select(.name == "doctest-catalog")
                  | .indexSource == "http"
                    and (.indexStorageError | startswith("logos:logos.dev:"))' repositories-fallback.json
@@ -527,11 +611,12 @@ sections:
   - title: "Clean up"
     step: true
     steps:
-      - title: "Stop the daemon, the release node, the peer and the HTTPS server"
+      - title: "Stop the daemon, the release node, the peer and the HTTPS servers"
         run: |
           ./logosctl/bin/logosctl --config-dir ./session stop
           kill "$(cat node.pid)"
           kill "$(cat peer.pid)"
           kill "$(cat caddy.pid)"
+          kill "$(cat slow_server.pid)"
         code_block: |
           logosctl stop

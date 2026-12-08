@@ -296,6 +296,9 @@ list repositories
   The whole attempt lasts 60 seconds at most: the node start, the name
   resolve, the manifest and the transfer. Under "any" the read then falls
   back to HTTPS.
+- **A catalog read that fetches an index lasts 120 seconds at most.** Logos
+  Storage gets 60 seconds, then HTTPS gets 60 seconds. A consumer of the
+  catalog waits 130 seconds for it: the 120 seconds plus a margin.
 - **The storage network is loaded from the storage configuration.** It is
   `logos.test` by default. It is known even when the node is stopped.
 - **Logos Storage serves only the storage network.** A version is usable over
