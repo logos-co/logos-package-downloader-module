@@ -18,6 +18,7 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <vector>
 
 namespace lgpd {
 
@@ -62,6 +63,8 @@ public:
     std::string addRepository(const std::string& url);
     std::string removeRepository(const std::string& url);
     std::string setEnabled(const std::string& url, bool enabled);
+
+    std::vector<std::string> logosNames() const;
 
     DownloadSource downloadSource() const;
     std::string setDownloadSource(DownloadSource source);
