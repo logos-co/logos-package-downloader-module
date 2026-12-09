@@ -186,6 +186,29 @@ LOGOS_TEST(getCatalogForRepo_parses_scoped_json) {
     LOGOS_ASSERT_TRUE(t.cFunctionCalled("getCatalogForRepoJson"));
 }
 
+// ── getLogosNames ───────────────────────────────────────────────────────
+
+LOGOS_TEST(getLogosNames_passes_the_registry_names_through) {
+    auto t = LogosTestContext("package_downloader");
+    t.mockCFunction("logosNames").returns(R"(["wallet_ui","wallet_ui_backend"])");
+    PackageDownloaderImpl impl;
+    impl.start();
+
+    LogosList names = impl.getLogosNames();
+    LOGOS_ASSERT_EQ(names.size(), static_cast<size_t>(2));
+    LOGOS_ASSERT_EQ(names[0].get<std::string>(), std::string("wallet_ui"));
+    LOGOS_ASSERT_EQ(names[1].get<std::string>(), std::string("wallet_ui_backend"));
+    LOGOS_ASSERT_TRUE(t.cFunctionCalled("logosNames"));
+}
+
+LOGOS_TEST(getLogosNames_is_empty_before_any_are_known) {
+    auto t = LogosTestContext("package_downloader");
+    PackageDownloaderImpl impl;
+    impl.start();
+
+    LOGOS_ASSERT_EQ(impl.getLogosNames().size(), static_cast<size_t>(0));
+}
+
 // ── resolveDependencies (preview, no download) ───────────────────────────
 
 LOGOS_TEST(resolveDependencies_passes_resolver_output_through) {

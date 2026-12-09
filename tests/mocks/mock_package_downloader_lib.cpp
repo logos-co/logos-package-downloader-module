@@ -164,6 +164,21 @@ std::string RepositoryRegistry::setEnabled(const std::string& /*url*/, bool /*en
     return mockStr("setEnabled", "");
 }
 
+// The names, as a JSON array in the "logosNames" mock: none by default.
+std::vector<std::string> RepositoryRegistry::logosNames() const {
+    LOGOS_CMOCK_RECORD("logosNames");
+    std::vector<std::string> names;
+    const std::string list = mockStr("logosNames", "[]");
+    // ["a","b"]: names never hold a quote.
+    for (size_t at = list.find('"'); at != std::string::npos; at = list.find('"', at + 1)) {
+        const size_t end = list.find('"', at + 1);
+        if (end == std::string::npos) break;
+        names.push_back(list.substr(at + 1, end - at - 1));
+        at = end;
+    }
+    return names;
+}
+
 DownloadSource persistedDownloadSource = DownloadSource::Any;
 
 RepositoryRegistry::RepositoryRegistry() : downloadSource_(persistedDownloadSource) {}

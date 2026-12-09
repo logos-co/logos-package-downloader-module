@@ -74,6 +74,7 @@ under the module's data directory. Mutating calls return
 |--------|--------|-------------|
 | `getCatalog()` | `QVariantList` | Merged catalog across all enabled repos. Each entry: `{repositoryUrl, repositoryName, repositoryDisplayName, name, type, category, author, description, icon, versions[]}` (versions newest-first) |
 | `getCatalogForRepo(urlOrName)` | `QVariantList` | Same shape, scoped to one repository |
+| `getLogosNames()` | `QVariantList` | The names only Logos publishes under: every package Logos's own index lists with a release of its own, and each of its apps' `<name>_backend`. Learned whenever that index is read; turning Logos's catalog off or removing it with none known reads it first. Saved with the repositories, and they only grow. Empty until it has been read, and before `start()` |
 
 ### Resolve & download
 

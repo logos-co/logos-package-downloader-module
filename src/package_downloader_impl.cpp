@@ -966,6 +966,14 @@ LogosList PackageDownloaderImpl::getCatalogForRepo(const std::string& repoUrlOrN
     return catalog;
 }
 
+LogosList PackageDownloaderImpl::getLogosNames() {
+    PendingLibCall call(*this);
+    LogosList names = LogosList::array();
+    if (!call) return names;
+    for (const std::string& name : call.lib()->registry().logosNames()) names.push_back(name);
+    return names;
+}
+
 // Once per revision, however many concurrent calls saw the lib move to it.
 void PackageDownloaderImpl::announceCatalogRevision(const PendingLibCall& call) {
     if (call.unloading()) return;

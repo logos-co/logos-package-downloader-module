@@ -51,6 +51,13 @@ public:
     LogosList getCatalog();
     LogosList getCatalogForRepo(const std::string& repoUrlOrName);
 
+    // The names only Logos publishes under: every package Logos's own index
+    // lists with a release of its own, and each of its apps' `<name>_backend`.
+    // Learned whenever that index is read; turning Logos's catalog off or
+    // removing it with none known reads it first. Saved with the repositories,
+    // and they only grow. Empty until read, and before start().
+    LogosList getLogosNames();
+
     // Download source: the transports downloads may use. "any" (Logos
     // Storage, then HTTP), "logos" (Logos Storage only) or "http" (HTTP only),
     // persisted with the repositories. getCatalog() marks each version the

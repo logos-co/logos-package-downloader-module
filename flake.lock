@@ -1036,11 +1036,11 @@
         ]
       },
       "locked": {
-        "lastModified": 1796832463,
-        "narHash": "sha256-3DPpurGhDF7eeWAOkBrzSxF0tMFwnCUTSahRXZ6Bwbc=",
+        "lastModified": 1796853846,
+        "narHash": "sha256-BG+RF2LKcBhRouLn3kph3oaK78DAMZNrCvOGXyO9BWA=",
         "owner": "logos-co",
         "repo": "logos-package-downloader",
-        "rev": "c3571fbdf23981d6d3f2f1705ea27a41a288cbbc",
+        "rev": "cbd930afc6154520edb38f1706d94bbe693b58d6",
         "type": "github"
       },
       "original": {
