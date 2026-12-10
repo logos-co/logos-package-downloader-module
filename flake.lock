@@ -2736,16 +2736,16 @@
         "logos-storage": "logos-storage"
       },
       "locked": {
-        "lastModified": 1796073653,
-        "narHash": "sha256-MLC2uNO3DbMTiQsy6ISybBOc7iXQJOk+HdlnMs81DBA=",
+        "lastModified": 1796893710,
+        "narHash": "sha256-RzJ7UgTumJItTXQQkdMudl3LsplbkFFv/VA7Ge0hQgo=",
         "owner": "logos-co",
         "repo": "logos-storage-module",
-        "rev": "bded2b231ca5ad57ddb2dc68e0d085f078f3752b",
+        "rev": "4ec6b55e89a1156ba2b4cc92a8a3e41ae003f3f0",
         "type": "github"
       },
       "original": {
         "owner": "logos-co",
-        "ref": "v3.1.0",
+        "ref": "v3.1.1",
         "repo": "logos-storage-module",
         "type": "github"
       }
