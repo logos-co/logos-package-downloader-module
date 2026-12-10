@@ -108,7 +108,7 @@ public:
     // "stopped" or "running", and stateChanged reports each change.
     //
     // The storage node starts when a download from a logos: url needs it,
-    // which waits up to 90 s for it; so does the next one after a failed start
+    // which waits up to 10 s for it; so does the next one after a failed start
     // or a stop. startStorage(), after start(), brings it up sooner: now, or
     // once storage_module is ready, and again whenever storage_module comes
     // back, until stop(). Refused under "http".

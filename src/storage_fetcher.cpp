@@ -1,5 +1,6 @@
 #include "storage_fetcher.h"
 
+#include <algorithm>
 #include <chrono>
 #include <cstdio>
 #include <cstdint>
@@ -14,28 +15,50 @@
 
 namespace fs = std::filesystem;
 
+namespace {
+
+// The time until `endBy`, 0 once it is past.
+std::chrono::milliseconds timeLeft(std::chrono::steady_clock::time_point endBy) {
+    const auto left = std::chrono::duration_cast<std::chrono::milliseconds>(
+        endBy - std::chrono::steady_clock::now());
+
+    return std::max(left, std::chrono::milliseconds(0));
+}
+
+}  // namespace
+
 StorageFetcher::StorageFetcher(DownloadToUrl downloadToUrl, OnStorageDownloadDone onStorageDownloadDone,
                                OnStorageDownloadProgress onStorageDownloadProgress,
                                DownloadCancel downloadCancel, DownloadManifest downloadManifest,
                                OnStorageDownloadManifestDone onStorageDownloadManifestDone,
+                               IsNameKey isNameKey,
+                               NameResolve nameResolve,
+                               OnStorageNameResolveDone onStorageNameResolveDone,
                                NodeRunning nodeRunning,
                                Network network,
                                std::chrono::milliseconds stallTimeout,
                                std::chrono::milliseconds manifestTimeout,
+                               std::chrono::milliseconds resolveTimeout,
                                AwaitNode awaitNode,
-                               std::chrono::milliseconds startTimeout)
+                               std::chrono::milliseconds startTimeout,
+                               std::chrono::milliseconds storageIndexTimeout)
     : m_downloadToUrl(std::move(downloadToUrl))
     , m_downloadCancel(std::move(downloadCancel))
     , m_downloadManifest(std::move(downloadManifest))
+    , m_isNameKey(std::move(isNameKey))
+    , m_nameResolve(std::move(nameResolve))
     , m_onStorageDownloadDone(std::move(onStorageDownloadDone))
     , m_onStorageDownloadProgress(std::move(onStorageDownloadProgress))
     , m_onStorageDownloadManifestDone(std::move(onStorageDownloadManifestDone))
+    , m_onStorageNameResolveDone(std::move(onStorageNameResolveDone))
     , m_nodeRunning(std::move(nodeRunning))
     , m_network(std::move(network))
     , m_awaitNode(std::move(awaitNode))
     , m_stallTimeout(stallTimeout)
     , m_manifestTimeout(manifestTimeout)
+    , m_resolveTimeout(resolveTimeout)
     , m_startTimeout(startTimeout)
+    , m_storageIndexTimeout(storageIndexTimeout)
 {
 }
 
@@ -43,7 +66,8 @@ StorageFetcher::~StorageFetcher() {
     std::vector<Unsubscribe> unsubscribes;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
-        unsubscribes = {m_unsubscribeDone, m_unsubscribeProgress, m_unsubscribeManifest};
+        unsubscribes = {m_unsubscribeDone, m_unsubscribeProgress, m_unsubscribeManifest,
+                        m_unsubscribeNameResolve};
     }
 
     // Outside the lock: a cancel waits for a callback in flight, which takes it.
@@ -78,11 +102,16 @@ void StorageFetcher::subscribe() {
         onManifestDone(payload);
     });
 
+    Unsubscribe nameResolve = m_onStorageNameResolveDone([this](const std::string& payload) {
+        onNameResolveDone(payload);
+    });
+
     std::lock_guard<std::mutex> lock(m_mutex);
 
     m_unsubscribeDone = std::move(done);
     m_unsubscribeProgress = std::move(progress);
     m_unsubscribeManifest = std::move(manifest);
+    m_unsubscribeNameResolve = std::move(nameResolve);
 }
 
 void StorageFetcher::cancelPendingDownloads(const std::string& reason) {
@@ -98,11 +127,17 @@ void StorageFetcher::cancelPendingDownloads(const std::string& reason) {
         manifest.set_value({false, reason});
     }
 
+    for (auto& [nameKey, resolve] : m_pendingResolves) {
+        resolve.set_value({{false, reason}, {}});
+    }
+
     m_pending.clear();
     m_pendingManifests.clear();
+    m_pendingResolves.clear();
 }
 
-lgpd::FetchResult StorageFetcher::fetchManifest(const std::string& cid) {
+lgpd::FetchResult StorageFetcher::fetchManifest(const std::string& cid,
+                                                std::chrono::milliseconds timeout) {
     std::future<lgpd::FetchResult> done;
     {
         std::lock_guard<std::mutex> lock(m_mutex);
@@ -128,7 +163,7 @@ lgpd::FetchResult StorageFetcher::fetchManifest(const std::string& cid) {
         return {false, std::move(err)};
     }
 
-    if (done.wait_for(m_manifestTimeout) != std::future_status::ready) {
+    if (done.wait_for(timeout) != std::future_status::ready) {
         bool dropped = false;
         {
             // Get a mutex for m_pending
@@ -147,11 +182,74 @@ lgpd::FetchResult StorageFetcher::fetchManifest(const std::string& cid) {
     return done.get();
 }
 
+lgpd::FetchResult StorageFetcher::resolveName(const std::string& nameKey, std::string& cid,
+                                              std::chrono::milliseconds timeout) {
+    std::future<Resolved> done;
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
+
+        if (!m_unsubscribeNameResolve) {
+            return {false, "not subscribed to storage_module's storageNameResolveDone event"};
+        }
+
+        if (!m_cancelled.empty()) {
+            return {false, m_cancelled};
+        }
+
+        if (m_pendingResolves.count(nameKey) > 0) {
+            return {false, "a resolve of " + nameKey + " is already in progress"};
+        }
+
+        done = m_pendingResolves[nameKey].get_future();
+    }
+
+    if (std::string err = m_nameResolve(nameKey); !err.empty()) {
+        std::lock_guard<std::mutex> lock(m_mutex);
+        m_pendingResolves.erase(nameKey);
+        return {false, "cannot resolve " + nameKey + ": " + err};
+    }
+
+    if (done.wait_for(timeout) != std::future_status::ready) {
+        bool dropped = false;
+        {
+            std::lock_guard<std::mutex> lock(m_mutex);
+
+            // The event can arrive while we wait for the lock.
+            dropped = m_pendingResolves.erase(nameKey) > 0;
+        }
+
+        if (dropped) {
+            return {false, "no peer replied for " + nameKey};
+        }
+    }
+
+    Resolved resolved = done.get();
+
+    if (!resolved.result.ok) {
+        return resolved.result;
+    }
+
+    cid = resolved.cid;
+
+    return {true, {}};
+}
+
 lgpd::FetchResult StorageFetcher::get(const std::string& cid, std::string& out) {
-    const fs::path tmp = fs::temp_directory_path() / ("lgpd-storage-" + cid);
-    const lgpd::FetchResult fetched = getToFile(cid, tmp.string());
+    // A name key URL has ':', which Windows refuses in a file name.
+    std::string fileName = "lgpd-storage-" + cid;
+    std::replace(fileName.begin(), fileName.end(), ':', '-');
+    const fs::path tmp = fs::temp_directory_path() / fileName;
+    // Define the maximum budget to retrieve the catalog index over Storage.
+    const auto endBy = std::chrono::steady_clock::now() + m_storageIndexTimeout;
+    const lgpd::FetchResult fetched =
+        fetchToFile(cid, tmp.string(), lgpd::ProgressFn{}, m_resolveTimeout, m_manifestTimeout, endBy);
 
     std::error_code ec;
+
+    if (!fetched.ok) {
+        fprintf(stderr, "StorageFetcher: storage download of %s failed: %s\n", cid.c_str(),
+                fetched.error.c_str());
+    }
 
     if (!fetched.ok) {
         fs::remove(tmp, ec);
@@ -214,7 +312,8 @@ lgpd::FetchResult StorageFetcher::getToFile(const std::string& url, const std::s
 
 lgpd::FetchResult StorageFetcher::getToFile(const std::string& url, const std::string& path,
                                             const lgpd::ProgressFn& onProgress) {
-    lgpd::FetchResult result = fetchToFile(url, path, onProgress);
+    lgpd::FetchResult result = fetchToFile(url, path, onProgress, m_resolveTimeout, m_manifestTimeout,
+                                           std::chrono::steady_clock::time_point::max());
 
     if (!result.ok) {
         fprintf(stderr, "StorageFetcher: storage download of %s failed: %s\n", url.c_str(),
@@ -225,9 +324,12 @@ lgpd::FetchResult StorageFetcher::getToFile(const std::string& url, const std::s
 }
 
 lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std::string& path,
-                                              const lgpd::ProgressFn& onProgress) {
-    // url is logos:<network>:<CID>, the network was checked by canHandle.
-    const std::string cid = url.substr(url.rfind(':') + 1);
+                                              const lgpd::ProgressFn& onProgress,
+                                              std::chrono::milliseconds resolveTimeout,
+                                              std::chrono::milliseconds manifestTimeout,
+                                              std::chrono::steady_clock::time_point endBy) {
+    // url is logos:<network>:<key>, the network was checked by the caller.
+    const std::string key = url.substr(url.rfind(':') + 1);
 
     if (!m_nodeRunning()) {
         return {false, "the storage node is not running"};
@@ -239,6 +341,27 @@ lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std:
         if (!m_unsubscribeDone) {
             return {false, "not subscribed to storage_module's storageDownloadDone event"};
         }
+    }
+
+    // The key is a dataset CID, or a name key that points to one.
+    std::string cid = key;
+    bool isNameKey = false;
+
+    if (std::string err = m_isNameKey(key, isNameKey); !err.empty()) {
+        return {false, "cannot check " + key + ": " + err};
+    }
+
+    if (isNameKey) {
+        const auto resolveWait = std::min(resolveTimeout, timeLeft(endBy));
+        lgpd::FetchResult resolved = resolveName(key, cid, resolveWait);
+
+        if (!resolved.ok) {
+            return resolved;
+        }
+    }
+
+    {
+        std::lock_guard<std::mutex> lock(m_mutex);
 
         if (m_pending.count(cid) > 0) {
             return {false, "a download of " + cid + " is already in progress"};
@@ -251,7 +374,10 @@ lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std:
     //
     // The manifest is needed anyway to do the download but this mechanism is not supported
     // by downloadToUrl, it relies on timeout.
-    if (lgpd::FetchResult manifest = fetchManifest(cid); !manifest.ok) {
+    const auto manifestWait = std::min(manifestTimeout, timeLeft(endBy));
+    lgpd::FetchResult manifest = fetchManifest(cid, manifestWait);
+
+    if (!manifest.ok) {
         return manifest;
     }
 
@@ -301,7 +427,8 @@ lgpd::FetchResult StorageFetcher::fetchToFile(const std::string& url, const std:
                 break;
             }
 
-            deadline = it->second.lastProgress + m_stallTimeout;
+            // Stops after m_stallTimeout without progress, or at endBy.
+            deadline = std::min(it->second.lastProgress + m_stallTimeout, endBy);
 
             if (std::chrono::steady_clock::now() >= deadline) {
                 m_pending.erase(it);
@@ -405,6 +532,63 @@ void StorageFetcher::onManifestDone(const std::string& payload) {
 
     it->second.set_value(std::move(result));
     m_pendingManifests.erase(it);
+}
+
+void StorageFetcher::onNameResolveDone(const std::string& payload) {
+    std::string nameKey;
+    Resolved resolved;
+
+    try {
+        const LogosMap event = LogosMap::parse(payload);
+
+        if (!event.is_object()) {
+            fprintf(stderr, "StorageFetcher: dropping a name resolve event that is not an object: %s\n",
+                    payload.c_str());
+            return;
+        }
+
+        nameKey = event.value("nameKey", "");
+
+        if (!event.value("success", false)) {
+            resolved.result = {false, "cannot resolve " + nameKey + ": " +
+                                      event.value("error", "storage name resolve failed")};
+        } else {
+            // Success with an empty cid: the DHT has no name record.
+            resolved.cid = event.value("cid", "");
+
+            if (resolved.cid.empty()) {
+                resolved.result = {false, "no name record for " + nameKey};
+            } else {
+                resolved.result = {true, {}};
+            }
+        }
+    } catch (const std::exception& e) {
+        fprintf(stderr, "StorageFetcher: dropping a name resolve event that cannot be read (%s): %s\n",
+                e.what(), payload.c_str());
+        return;
+    } catch (...) {
+        fprintf(stderr, "StorageFetcher: dropping a name resolve event that cannot be read: %s\n",
+                payload.c_str());
+        return;
+    }
+
+    if (nameKey.empty()) {
+        fprintf(stderr, "StorageFetcher: dropping a name resolve event without a nameKey: %s\n",
+                payload.c_str());
+        return;
+    }
+
+    std::lock_guard<std::mutex> lock(m_mutex);
+
+    // m_pendingResolves deletes a pending resolve on timeout. Here we check that
+    // a resolve is still waiting for this event.
+    auto it = m_pendingResolves.find(nameKey);
+    if (it == m_pendingResolves.end()) {
+        return;
+    }
+
+    it->second.set_value(std::move(resolved));
+    m_pendingResolves.erase(it);
 }
 
 void StorageFetcher::onDownloadProgress(const std::string& payload) {

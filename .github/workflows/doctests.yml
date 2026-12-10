@@ -62,6 +62,7 @@ jobs:
           nix run github:logos-co/logos-doctest -- run \
             doctests/package-downloader-storage.test.yaml \
             doctests/package-downloader-default-node.test.yaml \
+            doctests/package-downloader-storage-index.test.yaml \
             --verbose \
             --continue-on-fail \
             "${release_for[@]}" \
@@ -94,7 +95,7 @@ jobs:
             release_for=(--release-for "logos-package-downloader-module=${{ steps.commit.outputs.sha }}")
           fi
 
-          for spec in package-downloader-storage package-downloader-default-node; do
+          for spec in package-downloader-storage package-downloader-default-node package-downloader-storage-index; do
             nix run github:logos-co/logos-doctest -- generate \
               "doctests/$spec.test.yaml" \
               "${release_for[@]}" \
